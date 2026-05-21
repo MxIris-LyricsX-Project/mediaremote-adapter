@@ -273,6 +273,7 @@ void bootstrap(void) {
     // makes convertNowPlayingInformation embed the full source dictionary
     // under the `__debugFullDump` key in the JSON payload.
     const char *debugDumpEnv = getenv("MEDIAREMOTEADAPTER_debug_dump");
+    
     if (debugDumpEnv != NULL && strcmp(debugDumpEnv, "1") == 0) {
         _debugDumpEnabled = YES;
     }

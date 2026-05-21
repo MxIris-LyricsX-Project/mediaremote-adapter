@@ -1,4 +1,4 @@
-// swift-tools-version:6.3
+// swift-tools-version:6.2
 
 import PackageDescription
 
@@ -19,13 +19,13 @@ let package = Package(
     targets: [
         .target(
             name: "MediaRemoteAdapter",
-            dependencies: ["CIMediaRemote"],
+            dependencies: ["MediaRemoteAdapterObjC"],
             resources: [
                 .copy("Resources/run.pl")
             ]
         ),
         .target(
-            name: "CIMediaRemote",
+            name: "MediaRemoteAdapterObjC",
             dependencies: [
                 .product(name: "OpenSoftLinking", package: "OpenSoftLinking"),
             ]

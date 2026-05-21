@@ -299,6 +299,7 @@ public final class MediaController {
     /// inbound payload — frequency itself is the diagnostic signal for
     /// iOS-on-Mac apps that abuse the dictionary as a per-lyric-line ticker.
     private func logIncomingInfoChange(payload: [AnyHashable: Any]) {
+        guard let isDebugFullDump = payload["__debugFullDump"] as? Bool, isDebugFullDump else { return }
         let title = (payload["title"] as? String) ?? "<nil>"
         let artist = (payload["artist"] as? String) ?? "<nil>"
         let album = (payload["album"] as? String) ?? "<nil>"
@@ -319,8 +320,8 @@ public final class MediaController {
         } else {
             isPlayingString = "<nil>"
         }
-//        NSLog("[MediaRemoteAdapter][Flicker] InfoChange uid=%@ isPlaying=%@ elapsed=%@s bundle=%@ parentBundle=%@ title=%@ artist=%@ album=%@",
-//              uniqueId, isPlayingString, elapsedString, bundleId, parentBundleId, title, artist, album)
+        NSLog("[MediaRemoteAdapter][Flicker] InfoChange uid=%@ isPlaying=%@ elapsed=%@s bundle=%@ parentBundle=%@ title=%@ artist=%@ album=%@",
+              uniqueId, isPlayingString, elapsedString, bundleId, parentBundleId, title, artist, album)
     }
 
     public func stopListening() {
