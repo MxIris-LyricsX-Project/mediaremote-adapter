@@ -5,9 +5,56 @@ import AppKit
 import MachO
 #endif
 
+/// Accumulates one process's stdout and hands complete lines to a consumer.
+///
+/// Every stream owns one. The listener and the command process both emit JSON
+/// lines and their reads land on separate file-handle queues, so sharing a
+/// buffer between them would interleave two half-read lines into one unparsable
+/// fragment.
+private final class ProcessLineBuffer {
+    private static let newline = Data([0x0A])
+    private var pendingData = Data()
+
+    func append(_ incomingData: Data, consumeLine: (Data) -> Void) {
+        pendingData.append(incomingData)
+
+        while let newlineRange = pendingData.firstRange(of: Self.newline) {
+            let lineData = pendingData.subdata(in: 0 ..< newlineRange.lowerBound)
+            pendingData.removeSubrange(0 ..< newlineRange.upperBound)
+            if !lineData.isEmpty {
+                consumeLine(lineData)
+            }
+        }
+    }
+}
+
 public final class MediaController {
     private var listeningProcess: Process?
-    private var dataBuffer = Data()
+    private var listeningLineBuffer = ProcessLineBuffer()
+
+    /// Long-lived `serve` process that executes transport commands. It replaces
+    /// a per-command `Process`: every spawn used to pay for a fork, a
+    /// `dl_load_file` of the dylib, a `bootstrap()` and a 10 ms settle sleep
+    /// that the caller blocked a thread waiting on. Here that cost is paid once
+    /// and each command is a single line written to stdin.
+    ///
+    /// Only ever touched on `commandQueue`.
+    private var commandProcess: Process?
+    private var commandInputHandle: FileHandle?
+    private var commandLineBuffer = ProcessLineBuffer()
+
+    /// Serialises command sends, process startup and the teardown a terminated
+    /// process triggers, so two commands cannot interleave a half-written line.
+    private let commandQueue = DispatchQueue(label: "mediaremote-adapter.commands")
+
+    /// `userInfo` to attach to the next payload the *command* process emits.
+    ///
+    /// The command stream is a separate pipe from the listener's, so a push
+    /// from the listener cannot consume a `userInfo` meant for the result of
+    /// `updatePlayerState(userInfo:)`.
+    private var pendingCommandUserInfo: [String: Any]?
+    private let pendingCommandUserInfoLock = NSLock()
+
     private var isPlaying = false
     private var seekTimer: Timer?
 
@@ -63,91 +110,153 @@ public final class MediaController {
         return path
     }
 
-    @discardableResult
-    private func runPerlCommand(arguments: [String]) -> (output: String?, error: String?, terminationStatus: Int32) {
-        guard let scriptPath = perlScriptPath else {
-            return (nil, "Perl script not found.", -1)
+    /// Argument vector shared by both long-lived processes: the script, the
+    /// filter and debug flags, the dylib path, then the mode to run.
+    private func perlArguments(
+        scriptPath: String,
+        libraryPath: String,
+        command: String
+    ) -> [String] {
+        var arguments = [scriptPath]
+        if !bundleIdentifiers.isEmpty {
+            arguments.append("--id")
+            arguments.append(bundleIdentifiers.joined(separator: "|"))
         }
-        guard let libraryPath = libraryPath else {
-            return (nil, "Dynamic library path not found.", -1)
+        if debugDumpEnabled {
+            arguments.append("--debug-dump")
+        }
+        arguments.append(libraryPath)
+        arguments.append(command)
+        return arguments
+    }
+
+    private func takePendingCommandUserInfo() -> [String: Any]? {
+        pendingCommandUserInfoLock.lock()
+        defer { pendingCommandUserInfoLock.unlock() }
+
+        let userInfo = pendingCommandUserInfo
+        pendingCommandUserInfo = nil
+        return userInfo
+    }
+
+    private func setPendingCommandUserInfo(_ userInfo: [String: Any]?) {
+        pendingCommandUserInfoLock.lock()
+        defer { pendingCommandUserInfoLock.unlock() }
+
+        pendingCommandUserInfo = userInfo
+    }
+
+    /// Start the `serve` process if it is not already running. Must be called
+    /// on `commandQueue`. Returns whether a usable process is available.
+    private func startCommandProcessIfNeeded() -> Bool {
+        if commandProcess != nil {
+            return true
+        }
+        guard let scriptPath = perlScriptPath, let libraryPath else {
+            return false
         }
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
-        var fullArguments = [scriptPath]
-        if !bundleIdentifiers.isEmpty {
-            fullArguments.append("--id")
-            fullArguments.append(bundleIdentifiers.joined(separator: "|"))
-        }
-        if debugDumpEnabled {
-            fullArguments.append("--debug-dump")
-        }
-        fullArguments.append(libraryPath)
-        fullArguments.append(contentsOf: arguments)
-        process.arguments = fullArguments
+        process.arguments = perlArguments(
+            scriptPath: scriptPath,
+            libraryPath: libraryPath,
+            command: "serve"
+        )
 
+        let inputPipe = Pipe()
         let outputPipe = Pipe()
+        process.standardInput = inputPipe
         process.standardOutput = outputPipe
 
-        let errorPipe = Pipe()
-        process.standardError = errorPipe
+        outputPipe.fileHandleForReading.readabilityHandler = { [weak self] fileHandle in
+            guard let self else { return }
 
-        // Use buffers and readabilityHandler to avoid pipe deadlock.
-        // The deadlock occurs when:
-        // 1. Parent calls waitUntilExit() before reading pipe
-        // 2. Child writes to stdout, filling the pipe buffer (typically 64KB)
-        // 3. Child blocks on write, cannot exit
-        // 4. Parent waits forever for child to exit
-        var outputData = Data()
-        var errorData = Data()
-        let outputLock = NSLock()
-        let errorLock = NSLock()
+            let incomingData = fileHandle.availableData
+            // Empty means the process terminated and the pipe closed.
+            guard !incomingData.isEmpty else { return }
 
-        outputPipe.fileHandleForReading.readabilityHandler = { handle in
-            let data = handle.availableData
-            if !data.isEmpty {
-                outputLock.lock()
-                outputData.append(data)
-                outputLock.unlock()
+            self.commandLineBuffer.append(incomingData) { lineData in
+                self.processIncomingLine(lineData, userInfo: self.takePendingCommandUserInfo())
             }
         }
 
-        errorPipe.fileHandleForReading.readabilityHandler = { handle in
-            let data = handle.availableData
-            if !data.isEmpty {
-                errorLock.lock()
-                errorData.append(data)
-                errorLock.unlock()
+        process.terminationHandler = { [weak self] _ in
+            guard let self else { return }
+            // Clear the handles so the next command starts a fresh process
+            // rather than writing into a closed pipe.
+            self.commandQueue.async {
+                outputPipe.fileHandleForReading.readabilityHandler = nil
+                self.commandProcess = nil
+                self.commandInputHandle = nil
             }
         }
 
         do {
             try process.run()
-            process.waitUntilExit()
-
-            // Stop the readability handlers
-            outputPipe.fileHandleForReading.readabilityHandler = nil
-            errorPipe.fileHandleForReading.readabilityHandler = nil
-
-            // Read any remaining data
-            outputLock.lock()
-            let remainingOutput = outputPipe.fileHandleForReading.readDataToEndOfFile()
-            outputData.append(remainingOutput)
-            outputLock.unlock()
-
-            errorLock.lock()
-            let remainingError = errorPipe.fileHandleForReading.readDataToEndOfFile()
-            errorData.append(remainingError)
-            errorLock.unlock()
-
-            let output = String(data: outputData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let errorOutput = String(data: errorData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
-
-            return (output, errorOutput, process.terminationStatus)
         } catch {
             outputPipe.fileHandleForReading.readabilityHandler = nil
-            errorPipe.fileHandleForReading.readabilityHandler = nil
-            return (nil, error.localizedDescription, -1)
+            print("Failed to start command process: \(error)")
+            return false
+        }
+
+        commandProcess = process
+        commandInputHandle = inputPipe.fileHandleForWriting
+        return true
+    }
+
+    /// Write one command to the `serve` process. Commands are dispatched on a
+    /// serial queue, so they reach the process in the order they were issued
+    /// and no two writes interleave.
+    private func sendCommand(_ commandName: String, arguments: [String] = []) {
+        commandQueue.async { [weak self] in
+            guard let self else { return }
+            self.writeCommand(commandName, arguments: arguments, allowsRestart: true)
+        }
+    }
+
+    /// Must be called on `commandQueue`.
+    private func writeCommand(
+        _ commandName: String,
+        arguments: [String],
+        allowsRestart: Bool
+    ) {
+        guard startCommandProcessIfNeeded(), let commandInputHandle else {
+            setPendingCommandUserInfo(nil)
+            return
+        }
+
+        let commandLine = ([commandName] + arguments).joined(separator: "\t") + "\n"
+        guard let commandData = commandLine.data(using: .utf8) else {
+            setPendingCommandUserInfo(nil)
+            return
+        }
+
+        do {
+            try commandInputHandle.write(contentsOf: commandData)
+        } catch {
+            // The process died between the liveness check and the write — its
+            // termination handler may not have run yet. Drop it and retry once
+            // on a fresh process.
+            self.commandProcess = nil
+            self.commandInputHandle = nil
+
+            guard allowsRestart else {
+                setPendingCommandUserInfo(nil)
+                print("Failed to send command '\(commandName)': \(error)")
+                return
+            }
+            writeCommand(commandName, arguments: arguments, allowsRestart: false)
+        }
+    }
+
+    private func stopCommandProcess() {
+        commandQueue.async { [weak self] in
+            guard let self else { return }
+            self.commandProcess?.terminate()
+            self.commandProcess = nil
+            self.commandInputHandle = nil
+            self.setPendingCommandUserInfo(nil)
         }
     }
 
@@ -166,17 +275,11 @@ public final class MediaController {
 
         listeningProcess = Process()
         listeningProcess?.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
-
-        var arguments = [scriptPath]
-        if !bundleIdentifiers.isEmpty {
-            arguments.append("--id")
-            arguments.append(bundleIdentifiers.joined(separator: "|"))
-        }
-        if debugDumpEnabled {
-            arguments.append("--debug-dump")
-        }
-        arguments.append(contentsOf: [libraryPath, "loop"])
-        listeningProcess?.arguments = arguments
+        listeningProcess?.arguments = perlArguments(
+            scriptPath: scriptPath,
+            libraryPath: libraryPath,
+            command: "loop"
+        )
 
         let outputPipe = Pipe()
         listeningProcess?.standardOutput = outputPipe
@@ -190,18 +293,8 @@ public final class MediaController {
                 return
             }
 
-            self.dataBuffer.append(incomingData)
-
-            // Process all complete lines in the buffer.
-            while let range = self.dataBuffer.firstRange(of: "\n".data(using: .utf8)!) {
-                let lineData = self.dataBuffer.subdata(in: 0 ..< range.lowerBound)
-
-                // Remove the line and the newline character from the buffer.
-                self.dataBuffer.removeSubrange(0 ..< range.upperBound)
-
-                if !lineData.isEmpty {
-                    processIncomingLine(lineData)
-                }
+            self.listeningLineBuffer.append(incomingData) { lineData in
+                self.processIncomingLine(lineData)
             }
         }
 
@@ -324,65 +417,50 @@ public final class MediaController {
               uniqueId, isPlayingString, elapsedString, bundleId, parentBundleId, title, artist, album)
     }
 
+    /// Tear down both long-lived processes: the listener and the command
+    /// process. Both carry `--id` and `--debug-dump`, so a change to either
+    /// setting has to restart the pair, and neither should outlive this
+    /// controller.
     public func stopListening() {
         listeningProcess?.terminate()
         listeningProcess = nil
+        stopCommandProcess()
     }
 
     public func play() {
-        DispatchQueue.global(qos: .userInitiated).async {
-            self.runPerlCommand(arguments: ["play"])
-        }
+        sendCommand("play")
     }
 
     public func pause() {
-        DispatchQueue.global(qos: .userInitiated).async {
-            self.runPerlCommand(arguments: ["pause"])
-        }
+        sendCommand("pause")
     }
 
     public func togglePlayPause() {
-        DispatchQueue.global(qos: .userInitiated).async {
-            self.runPerlCommand(arguments: ["toggle_play_pause"])
-        }
+        sendCommand("toggle_play_pause")
     }
 
     public func nextTrack() {
-        DispatchQueue.global(qos: .userInitiated).async {
-            self.runPerlCommand(arguments: ["next_track"])
-        }
+        sendCommand("next_track")
     }
 
     public func previousTrack() {
-        DispatchQueue.global(qos: .userInitiated).async {
-            self.runPerlCommand(arguments: ["previous_track"])
-        }
+        sendCommand("previous_track")
     }
 
     public func stop() {
-        DispatchQueue.global(qos: .userInitiated).async {
-            self.runPerlCommand(arguments: ["stop"])
-        }
+        sendCommand("stop")
     }
 
+    /// Ask for the current state. The result arrives asynchronously on the
+    /// command process's stdout and is delivered through the same callbacks as
+    /// the listener's own pushes, tagged with `userInfo`.
     public func updatePlayerState(userInfo: [String: Any] = [:]) {
-        DispatchQueue.global(qos: .userInitiated).async {
-            let result = self.runPerlCommand(arguments: ["update_player_state"])
-            if let output = result.output, !output.isEmpty {
-                let lines = output.components(separatedBy: .newlines)
-                for line in lines {
-                    if let data = line.data(using: .utf8) {
-                        self.processIncomingLine(data, userInfo: userInfo)
-                    }
-                }
-            }
-        }
+        setPendingCommandUserInfo(userInfo.isEmpty ? nil : userInfo)
+        sendCommand("update_player_state")
     }
 
     public func setTime(seconds: Double) {
-        DispatchQueue.global(qos: .userInitiated).async {
-            self.runPerlCommand(arguments: ["set_time", String(seconds)])
-        }
+        sendCommand("set_time", arguments: [String(seconds)])
     }
 
     #if os(macOS)

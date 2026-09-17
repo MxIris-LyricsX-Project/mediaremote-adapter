@@ -89,34 +89,73 @@ install_xsub("update_player_state", $libref);
 # 4. Call the bootstrap function to initialize the C code.
 bootstrap();
 
-# 5. Execute the requested command by calling the newly installed subroutine.
-if ($command eq 'loop') {
-    loop();
-} elsif ($command eq 'play') {
-    play();
-} elsif ($command eq 'pause') {
-    pause_command();
-} elsif ($command eq 'toggle_play_pause') {
-    toggle_play_pause();
-} elsif ($command eq 'next_track') {
-    next_track();
-} elsif ($command eq 'previous_track') {
-    previous_track();
-} elsif ($command eq 'stop') {
-    stop_command();
-} elsif ($command eq 'update_player_state') {
-    update_player_state();
-} elsif ($command eq 'set_time') {
-    my $time = $ARGV[0];
-    die "Missing time argument for set_time\n" unless defined $time;
-    $ENV{'MEDIAREMOTE_SET_TIME'} = $time;
-    set_time_from_env();
-} else {
-    die "Unknown command: $command\n";
+# 5. Dispatch a single command to the newly installed subroutines. Returns a
+# false value for an unrecognised name so each caller can report it its own
+# way: the one-shot path dies, the serve loop keeps running.
+sub dispatch_command {
+    my ($command_name, @command_arguments) = @_;
+
+    if ($command_name eq 'play') {
+        play();
+    } elsif ($command_name eq 'pause') {
+        pause_command();
+    } elsif ($command_name eq 'toggle_play_pause') {
+        toggle_play_pause();
+    } elsif ($command_name eq 'next_track') {
+        next_track();
+    } elsif ($command_name eq 'previous_track') {
+        previous_track();
+    } elsif ($command_name eq 'stop') {
+        stop_command();
+    } elsif ($command_name eq 'update_player_state') {
+        update_player_state();
+    } elsif ($command_name eq 'set_time') {
+        my $elapsed_time = $command_arguments[0];
+        return 0 unless defined $elapsed_time;
+        $ENV{'MEDIAREMOTE_SET_TIME'} = $elapsed_time;
+        set_time_from_env();
+    } else {
+        return 0;
+    }
+
+    return 1;
 }
 
-# For single commands, add a tiny sleep. This gives the command time to be processed
-# by the system before this script exits and the pipe closes.
-if ($command ne 'loop') {
-    select(undef, undef, undef, 0.01); # Sleep for 100ms
-} 
+# Read commands from stdin, one per line, until the host closes the pipe.
+#
+# This exists so a host does not have to spawn a process per command: every
+# spawn pays for a fork, a `dl_load_file` of the dylib and a `bootstrap()`,
+# all of which are already done by the time this loop starts. `bootstrap()`
+# only creates a dispatch queue and reads the environment, so — unlike `loop`
+# — no run loop is needed here; each command either completes synchronously
+# or waits on its own semaphore.
+#
+# A line is the command name followed by its arguments, separated by tabs.
+# Results are printed by the dylib, which flushes stdout after every line, so
+# the host reads each one as it arrives.
+sub serve {
+    while (my $command_line = <STDIN>) {
+        chomp $command_line;
+        next if $command_line eq '';
+
+        my ($command_name, @command_arguments) = split(/\t/, $command_line, -1);
+        unless (dispatch_command($command_name, @command_arguments)) {
+            print STDERR "Unknown or malformed command: $command_line\n";
+        }
+    }
+}
+
+# 6. Execute the requested command.
+if ($command eq 'loop') {
+    loop();
+} elsif ($command eq 'serve') {
+    serve();
+} else {
+    dispatch_command($command, @ARGV)
+        or die "Unknown or malformed command: $command\n";
+
+    # For single commands, add a tiny sleep. This gives the command time to be
+    # processed by the system before this script exits and the pipe closes.
+    # `serve` needs no such wait: its pipe stays open for the next command.
+    select(undef, undef, undef, 0.01); # Sleep for 10ms
+}

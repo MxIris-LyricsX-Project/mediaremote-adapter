@@ -9,6 +9,7 @@ This package uses a unique architecture to gain the necessary permissions for me
 2.  **Objective-C Bridge:** An internal library containing the code that calls the private `MediaRemote.framework` functions.
 3.  **Perl Interpreter:** The `MediaController` does not call the Objective-C code directly. Instead, it executes a bundled Perl script using the system's `/usr/bin/perl`, which has the necessary entitlements to access the media service.
 4.  **Dynamic Loading:** At runtime, the Perl script dynamically loads the compiled Objective-C library, acting as a sandboxed bridge. It passes commands in from your app and streams track data back out over a pipe.
+5.  **Two long-lived processes:** One runs the script in `loop` mode and pushes media events as they happen. The other runs it in `serve` mode and executes playback commands read line by line from its stdin. Both are started once and reused, so issuing a command costs a single line written to a pipe — not a process spawn, a dynamic-library load and a `bootstrap()`.
 
 This approach provides the power of the private framework with the safety and convenience of a modern Swift Package.
 
@@ -157,10 +158,10 @@ A closure that is called if the background listener process terminates unexpecte
 Spawns the background Perl process to begin listening for media events.
 
 ### `stopListening()`
-Terminates the background listener process.
+Terminates both background processes: the event listener and the command process.
 
 ### Playback Commands
-These functions send an asynchronous command to the background process.
+These functions write an asynchronous command to the long-lived command process, which is started on first use.
 - `play()`
 - `pause()`
 - `togglePlayPause()`
