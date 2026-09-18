@@ -6,6 +6,8 @@ All notable changes to MediaRemoteAdapter will be documented in this file.
 
 ### Changed
 
+- **The minimum supported system is now macOS 11.** The `serve`-mode rewrite writes each command with `FileHandle.write(contentsOf:)`, which is only available from macOS 10.15.4, so the package no longer compiled at the `.macOS(.v10_15)` it declared. The throwing write is what lets a dead long-lived process be detected and restarted — the old non-throwing `write(_:)` raises an Objective-C exception on a broken pipe that Swift cannot catch — so the deployment target moves instead of the code.
+
 - **Playback commands no longer spawn a process each.** A second long-lived process now runs the Perl script in a new `serve` mode, which reads commands from stdin one line at a time (name and arguments, tab-separated). `MediaController` writes to that pipe instead of launching `/usr/bin/perl` per command.
 
   Every command used to pay for a `fork`, a `dl_load_file` of the adapter dylib, a `bootstrap()` and a 10 ms settle sleep — and the caller blocked a GCD thread in `waitUntilExit()` for the whole of it. A host that calls `updatePlayerState()` on every playback-state change pays that on every change, which is the usual wiring, because the listener's state pushes carry only a state code and no track info. Now that cost is paid once at startup and each command is a single line written to a pipe.
