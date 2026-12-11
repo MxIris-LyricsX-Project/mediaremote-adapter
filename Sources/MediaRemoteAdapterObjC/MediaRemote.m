@@ -42,6 +42,27 @@ MR_SOFT_VOID_FN(MRMediaRemoteGetNowPlayingClient,
     (dispatch_queue_t queue, MRMediaRemoteGetNowPlayingClientCompletion completion),
     (queue, completion))
 
+MR_SOFT_VOID_FN(MRMediaRemoteGetNowPlayingClients,
+    (dispatch_queue_t queue, MRMediaRemoteGetNowPlayingClientsCompletion completion),
+    (queue, completion))
+MR_SOFT_FN(MRMediaRemoteGetLocalOrigin, id, (void), (), nil)
+MR_SOFT_FN(MRNowPlayingPlayerPathCreate, CFTypeRef,
+    (id origin, id client, id player), (origin, client, player), NULL)
+MR_SOFT_VOID_FN(MRMediaRemoteGetNowPlayingInfoForPlayer,
+    (id playerPath, Boolean includeArtwork, dispatch_queue_t queue, MRMediaRemoteGetNowPlayingInfoForPlayerCompletion completion),
+    (playerPath, includeArtwork, queue, completion))
+MR_SOFT_VOID_FN(MRMediaRemoteGetPlaybackStateForPlayer,
+    (id playerPath, dispatch_queue_t queue, MRMediaRemoteGetPlaybackStateForPlayerCompletion completion),
+    (playerPath, queue, completion))
+
+BOOL MRMediaRemoteCanReadPlayers(void) {
+    return canLoad_MediaRemote_MRMediaRemoteGetNowPlayingClients()
+        && canLoad_MediaRemote_MRMediaRemoteGetLocalOrigin()
+        && canLoad_MediaRemote_MRNowPlayingPlayerPathCreate()
+        && canLoad_MediaRemote_MRMediaRemoteGetNowPlayingInfoForPlayer()
+        && canLoad_MediaRemote_MRMediaRemoteGetPlaybackStateForPlayer();
+}
+
 // NSString constants: each global is initialized to a fallback literal whose
 // content is its own name. The constructor below overwrites each one with the
 // framework's real exported pointer when available; on failure the fallback

@@ -102,23 +102,22 @@ class YourAppController {
 
 ### Filtering by Application
 
-You can create a `MediaController` that only listens for events from a specific application by providing its bundle identifier during initialization. This is useful for creating separate views or controllers for different media apps.
+Pass bundle identifiers to hear only about those applications:
 
 ```swift
-// Controller that only receives events from Apple Music
-let musicController = MediaController(bundleIdentifier: "com.apple.Music")
-musicController.onTrackInfoReceived = { data in
-    // This will only be called for Apple Music events
+let controller = MediaController(bundleIdentifiers: ["com.apple.Music", "com.spotify.client"])
+controller.onTrackInfoReceived = { trackInfo, userInfo in
+    // Only ever Music or Spotify, even while another application plays.
 }
-musicController.startListening()
-
-// Controller that only receives events from Spotify
-let spotifyController = MediaController(bundleIdentifier: "com.spotify.client")
-spotifyController.onTrackInfoReceived = { data in
-    // This will only be called for Spotify events
-}
-spotifyController.startListening()
+controller.startListening()
 ```
+
+MediaRemote elects a single now playing application, and without an allowlist the adapter reports that one. With an allowlist it follows the allowed applications themselves, whichever application is elected: a browser tab playing over Music neither hides Music's track changes and pauses from the controller nor reaches it. It reads them through MediaRemote's per-player notifications and calls (`MRMediaRemoteGetNowPlayingClients`, `MRMediaRemoteGetNowPlayingInfoForPlayer`, `MRMediaRemoteGetPlaybackStateForPlayer`).
+
+- Every report is track information carrying `isPlaying`; `onPlaybackStateReceived` is not called. A report with no track (`nil`) means no allowed application has one.
+- When several allowed applications have a track, the elected one wins if it is allowed, then the most recently updated playing one, then the most recently updated paused one.
+- An application that plays through a helper, such as a browser, matches by its parent application's bundle identifier.
+- Where the per-player calls are missing, the adapter falls back to the elected application and reports it only while it is allowed. Setting `MEDIAREMOTEADAPTER_elected_application_only=1` in the environment of the Perl process forces this fallback, for tests and diagnosis.
 
 ### Controlling Specific Applications
 
@@ -169,6 +168,12 @@ These functions write an asynchronous command to the long-lived command process,
 - `previousTrack()`
 - `stop()`
 - `setTime(seconds: Double)`
+
+## Testing
+
+`swift test` runs probe tests against the real MediaRemote of the Mac it runs on; they skip themselves before macOS 15.4, where hosts do not use the adapter. They launch two hidden stand-in players (`Tests/NowPlayingStandIn`), each wrapped in a throwaway application bundle with its own bundle identifier, and run the adapter under `/usr/bin/perl` the way a host does. One player is allowed and the other plays on top of it, and the probes check that the allowed player's track changes, pauses, stops and cover still arrive, that the host's poll reports it, and that nothing from the other player gets through, on the fallback to the elected application as well. Without an allowlist they check that a pause reported only as a playing-state change still arrives as track information.
+
+Each probe holds the system's now playing slot for a few seconds, so Control Center shows the stand-ins while they run. They play no audio, and a player you are listening to keeps playing.
 
 ## Acknowledgements
 

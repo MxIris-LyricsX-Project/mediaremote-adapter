@@ -4,6 +4,20 @@ All notable changes to MediaRemoteAdapter will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **With an allowlist, the adapter follows the allowed applications instead of the elected one.** It used to read only the application MediaRemote elected and drop it when it was not allowed. While a browser tab held the now playing slot, an allowed player's track changes, pauses and stops therefore never arrived, so the host kept showing the old track, or kept counting time after a pause. Meanwhile the elected application's playback state went through unfiltered, and its empty track information cleared the host: the tab pausing or closing paused or cleared the allowed player. The adapter now listens to MediaRemote's per-player notifications and reads each allowed application through its player path, in both the `loop` and the host's `update_player_state` poll; reports from other applications no longer reach the host. Where the per-player calls are missing it falls back to the elected application, filtered before anything is printed.
+
+- Without an allowlist, the listener also reads the elected application again when its playing state changes, since browser media sessions do not always post an information change on pause and resume (from [ejbills/mediaremote-adapter](https://github.com/ejbills/mediaremote-adapter) `b0884cf`).
+
+- After mediaremoted restarts, the listener reads the allowed applications again, which resumes their updates.
+
+### Added
+
+- Probe tests (`swift test`) that drive two stand-in players against the real MediaRemote; see the README's Testing section.
+
+- `MEDIAREMOTEADAPTER_elected_application_only=1` makes a Perl process report only the elected application even with an allowlist, as on systems without the per-player calls.
+
 ### Changed
 
 - **The minimum supported system is now macOS 11.** The `serve`-mode rewrite writes each command with `FileHandle.write(contentsOf:)`, which is only available from macOS 10.15.4, so the package no longer compiled at the `.macOS(.v10_15)` it declared. The throwing write is what lets a dead long-lived process be detected and restarted — the old non-throwing `write(_:)` raises an Objective-C exception on a broken pipe that Swift cannot catch — so the deployment target moves instead of the code.

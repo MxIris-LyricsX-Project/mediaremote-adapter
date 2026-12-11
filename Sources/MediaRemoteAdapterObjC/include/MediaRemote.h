@@ -61,6 +61,31 @@ extern "C" {
     void MRMediaRemoteGetNowPlayingApplicationIsPlaying(dispatch_queue_t queue, MRMediaRemoteGetNowPlayingApplicationIsPlayingCompletion completion);
     void MRMediaRemoteGetNowPlayingClient(dispatch_queue_t queue, MRMediaRemoteGetNowPlayingClientCompletion completion);
 
+#pragma mark - Per-player API
+    // MediaRemote elects one now playing application, and the calls above
+    // only ever describe that one. Every application that registered with
+    // MediaRemote keeps its own state though, readable through a player path
+    // built from the local origin and that application's client. The clients
+    // are `MRClient` objects; the player path is an `MRPlayerPath`.
+
+    typedef void (^MRMediaRemoteGetNowPlayingClientsCompletion)(NSArray * _Nullable clients, NSError * _Nullable error);
+    typedef void (^MRMediaRemoteGetNowPlayingInfoForPlayerCompletion)(CFDictionaryRef _Nullable information, id _Nullable artwork);
+    typedef void (^MRMediaRemoteGetPlaybackStateForPlayerCompletion)(unsigned int playbackState);
+
+    /// Every registered now playing client, elected or not.
+    void MRMediaRemoteGetNowPlayingClients(dispatch_queue_t queue, MRMediaRemoteGetNowPlayingClientsCompletion completion);
+    /// The local device's origin. Not retained.
+    id _Nullable MRMediaRemoteGetLocalOrigin(void);
+    /// A player path for the client's default player when `player` is nil.
+    CFTypeRef _Nullable MRNowPlayingPlayerPathCreate(id _Nullable origin, id _Nullable client, id _Nullable player) CF_RETURNS_RETAINED;
+    /// With `includeArtwork` the request also asks for the artwork.
+    void MRMediaRemoteGetNowPlayingInfoForPlayer(id playerPath, Boolean includeArtwork, dispatch_queue_t queue, MRMediaRemoteGetNowPlayingInfoForPlayerCompletion completion);
+    /// `MRPlaybackState`: 0 unknown, 1 playing, 2 paused, 3 stopped, 4 interrupted.
+    void MRMediaRemoteGetPlaybackStateForPlayer(id playerPath, dispatch_queue_t queue, MRMediaRemoteGetPlaybackStateForPlayerCompletion completion);
+
+    /// Whether every per-player function above could be loaded.
+    BOOL MRMediaRemoteCanReadPlayers(void);
+
     NS_HEADER_AUDIT_END(nullability, sendability)
 
 

@@ -24,9 +24,20 @@ MR_NSSTRING(kMRMediaRemoteNowPlayingApplicationDidChangeNotification)
 MR_NSSTRING(kMRMediaRemoteNowPlayingApplicationIsPlayingDidChangeNotification)
 MR_NSSTRING(kMRMediaRemoteRouteStatusDidChangeNotification)
 MR_NSSTRING(kMRMediaRemoteNowPlayingApplicationPlaybackStateDidChangeNotification)
+// Per-player notifications: posted for every registered player, elected or
+// not. The playback state one's string value starts with an underscore, so it
+// only matches once resolved from the framework.
+MR_NSSTRING(kMRMediaRemotePlayerNowPlayingInfoDidChangeNotification)
+MR_NSSTRING(kMRMediaRemotePlayerIsPlayingDidChangeNotification)
+MR_NSSTRING(kMRMediaRemotePlayerPlaybackStateDidChangeNotification)
+// Posted once the connection to mediaremoted is back after the daemon
+// restarted.
+MR_NSSTRING(kMRMediaRemoteServiceClientDidRestoreConnectionNotification)
 
 // MARK: - Keys
 MR_NSSTRING(kMRMediaRemoteNowPlayingApplicationPIDUserInfoKey)
+// The `MRClient` a notification is about.
+MR_NSSTRING(kMRNowPlayingClientUserInfoKey)
 MR_NSSTRING(kMRMediaRemoteNowPlayingApplicationIsPlayingUserInfoKey)
 MR_NSSTRING(kMRMediaRemoteNowPlayingInfoAlbum)
 MR_NSSTRING(kMRMediaRemoteNowPlayingInfoArtist)

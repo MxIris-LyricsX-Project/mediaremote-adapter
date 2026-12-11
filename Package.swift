@@ -29,7 +29,17 @@ let package = Package(
             dependencies: [
                 .product(name: "OpenSoftLinking", package: "OpenSoftLinking"),
             ]
-        )
+        ),
+        // A stand-in media player the probe tests launch; not part of any
+        // product.
+        .executableTarget(
+            name: "NowPlayingStandIn",
+            path: "Tests/NowPlayingStandIn"
+        ),
+        .testTarget(
+            name: "MediaRemoteAdapterTests",
+            dependencies: ["MediaRemoteAdapter"]
+        ),
     ],
     swiftLanguageModes: [.v5],
 )
