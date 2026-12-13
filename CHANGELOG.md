@@ -2,7 +2,7 @@
 
 All notable changes to MediaRemoteAdapter will be documented in this file.
 
-## [Unreleased]
+## [0.1.8] - 2026-12-13
 
 ### Fixed
 
@@ -18,9 +18,15 @@ All notable changes to MediaRemoteAdapter will be documented in this file.
 
 - `MEDIAREMOTEADAPTER_elected_application_only=1` makes a Perl process report only the elected application even with an allowlist, as on systems without the per-player calls.
 
+## [0.1.7] - 2026-09-18
+
 ### Changed
 
 - **The minimum supported system is now macOS 11.** The `serve`-mode rewrite writes each command with `FileHandle.write(contentsOf:)`, which is only available from macOS 10.15.4, so the package no longer compiled at the `.macOS(.v10_15)` it declared. The throwing write is what lets a dead long-lived process be detected and restarted — the old non-throwing `write(_:)` raises an Objective-C exception on a broken pipe that Swift cannot catch — so the deployment target moves instead of the code.
+
+## [0.1.6] - 2026-09-18
+
+### Changed
 
 - **Playback commands no longer spawn a process each.** A second long-lived process now runs the Perl script in a new `serve` mode, which reads commands from stdin one line at a time (name and arguments, tab-separated). `MediaController` writes to that pipe instead of launching `/usr/bin/perl` per command.
 
