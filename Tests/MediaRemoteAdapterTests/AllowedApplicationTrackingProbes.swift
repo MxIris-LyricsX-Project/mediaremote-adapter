@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+@testable import MediaRemoteAdapter
 
 /// With an allowlist, the adapter follows the allowed application even while
 /// another application holds the system's now playing slot.
@@ -111,6 +112,45 @@ struct AllowedApplicationTrackingProbes {
             #expect(reportForAnotherCover.hasArtwork, "The host holds another cover and did not get this one")
             let reportForNoCover = try await answer(from: server, knownArtworkDigest: nil) { _ in true }
             #expect(reportForNoCover.hasArtwork, "The host holds no cover and did not get this one")
+        }
+    }
+
+    /// The host's side of the same: the controller names the cover it was
+    /// sent, and every track it delivers still has its cover.
+    @Test func polledTracksKeepTheirCover() async throws {
+        let environment = try ProbeEnvironment()
+        defer { environment.removeTemporaryFiles() }
+
+        let player = try await StandInPlayer(bundleIdentifier: Self.allowedBundleIdentifier, environment: environment)
+        defer { player.terminate() }
+        try await player.play(title: "Allowed One")
+
+        let controller = MediaController(
+            bundleIdentifiers: [Self.allowedBundleIdentifier],
+            libraryPath: environment.adapterLibrary.path
+        )
+        defer { controller.stopListening() }
+        let reports = CollectedLines<TrackInfo>()
+        controller.onTrackInfoReceived = { trackInfo, _ in
+            if let trackInfo { reports.append(trackInfo) }
+        }
+
+        #expect(controller.updatePlayerStateArguments.isEmpty)
+        var firstReportWithCover: TrackInfo?
+        for _ in 0 ..< 10 where firstReportWithCover == nil {
+            controller.updatePlayerState()
+            firstReportWithCover = await reports.waitForElement(timeout: 1) { $0.artworkDataBase64 != nil }
+        }
+        let artworkDataBase64 = try #require(firstReportWithCover?.artworkDataBase64, "The cover never arrived; got \(reports.snapshot.count) reports")
+        let artworkDigest = try #require(firstReportWithCover?.artworkDigest)
+        #expect(controller.updatePlayerStateArguments == [artworkDigest])
+
+        for _ in 0 ..< 3 {
+            let startIndex = reports.snapshot.count
+            controller.updatePlayerState()
+            let report = await reports.waitForElement(after: startIndex, timeout: Self.reportTimeout) { _ in true }
+            #expect(report?.title == "Allowed One")
+            #expect(report?.artworkDataBase64 == artworkDataBase64)
         }
     }
 

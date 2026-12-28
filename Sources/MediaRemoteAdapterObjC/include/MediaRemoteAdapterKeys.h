@@ -15,6 +15,7 @@ extern NSString *const kElapsedTimeMicros;
 extern NSString *const kBundleIdentifier;
 extern NSString *const kApplicationName;
 extern NSString *const kArtworkDataBase64;
+extern NSString *const kArtworkDigest;
 extern NSString *const kArtworkMimeType;
 extern NSString *const kTimestampEpochMicros;
 

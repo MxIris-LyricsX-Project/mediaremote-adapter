@@ -20,6 +20,9 @@ public final class MediaController {
     private var commandInputHandle: FileHandle?
     private var commandLineBuffer = ProcessLineBuffer()
 
+    /// Filled by both processes' reports, and named in every poll.
+    private let reportedArtworkCache = ReportedArtworkCache()
+
     /// Serialises command sends, process startup and the teardown a terminated
     /// process triggers, so two commands cannot interleave a half-written line.
     private let commandQueue = DispatchQueue(label: "mediaremote-adapter.commands")
@@ -66,8 +69,19 @@ public final class MediaController {
         }
     }
 
+    /// The library to load instead of the one this class is in.
+    private let libraryPathOverride: String?
+
     public init(bundleIdentifiers: [String] = []) {
         self.bundleIdentifiers = bundleIdentifiers
+        self.libraryPathOverride = nil
+    }
+
+    /// For tests: they link this class into the test bundle, which Perl
+    /// cannot load.
+    init(bundleIdentifiers: [String], libraryPath: String) {
+        self.bundleIdentifiers = bundleIdentifiers
+        self.libraryPathOverride = libraryPath
     }
 
     private var perlScriptPath: String? {
@@ -79,6 +93,9 @@ public final class MediaController {
     }
 
     private var libraryPath: String? {
+        if let libraryPathOverride {
+            return libraryPathOverride
+        }
         let bundle = Bundle(for: MediaController.self)
         guard let path = bundle.executablePath else {
             assertionFailure("Could not locate the executable path for the MediaRemoteAdapter framework.")
@@ -344,7 +361,9 @@ public final class MediaController {
                 if payload.isEmpty {
                     trackInfo = nil
                 } else {
-                    trackInfo = try JSONDecoder().decode(TrackInfo.self, from: JSONSerialization.data(withJSONObject: payload))
+                    trackInfo = reportedArtworkCache.completing(
+                        try JSONDecoder().decode(TrackInfo.self, from: JSONSerialization.data(withJSONObject: payload))
+                    )
                 }
                 DispatchQueue.main.async {
                     self.onTrackInfoReceived?(trackInfo, userInfo)
@@ -431,9 +450,17 @@ public final class MediaController {
     /// Ask for the current state. The result arrives asynchronously on the
     /// command process's stdout and is delivered through the same callbacks as
     /// the listener's own pushes, tagged with `userInfo`.
+    ///
+    /// Cheap enough to poll: the request names the cover reported last, and
+    /// the adapter only sends a cover that is another one. The `TrackInfo`
+    /// delivered has its cover either way.
     public func updatePlayerState(userInfo: [String: Any] = [:]) {
         setPendingCommandUserInfo(userInfo.isEmpty ? nil : userInfo)
-        sendCommand("update_player_state")
+        sendCommand("update_player_state", arguments: updatePlayerStateArguments)
+    }
+
+    var updatePlayerStateArguments: [String] {
+        reportedArtworkCache.latestDigest.map { [$0] } ?? []
     }
 
     public func setTime(seconds: Double) {

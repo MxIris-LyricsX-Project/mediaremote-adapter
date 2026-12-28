@@ -2,6 +2,14 @@
 
 All notable changes to MediaRemoteAdapter will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- **A poll no longer sends a cover the host already holds.** Every answer to `updatePlayerState()` carried the whole cover as base64, about 100 KB, once a second in a host that polls. The adapter now names each cover by its SHA-256 (`artworkDigest`); the host's request passes the digest of the cover it holds (`update_player_state<TAB><digest>`), and the answer leaves that cover out. `MediaController` puts it back in, so `TrackInfo` still always has its artwork and the public API is unchanged. A request without a digest gets the cover, as before.
+
+- Reading a long line searches each read for the end of the line once, with `memchr`. The whole unfinished line used to be searched again on every read, byte by byte through a generic collection search, which was most of what the adapter cost its host.
+
 ## [0.1.8] - 2026-12-13
 
 ### Fixed

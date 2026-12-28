@@ -9,6 +9,7 @@
 #include <sys/sysctl.h>
 #include <unistd.h>
 
+#import <CommonCrypto/CommonDigest.h>
 #import <CoreFoundation/CoreFoundation.h>
 #import <Foundation/Foundation.h>
 
@@ -23,6 +24,10 @@ static BOOL _debugDumpEnabled = NO;
 /// Reports only the elected application even with an allowlist, as on a
 /// system without the per-player calls. For tests and diagnosis.
 static BOOL _electedApplicationOnly = NO;
+/// The digest of the cover the host named in its latest update request, which
+/// is left out of the reports; nil in the `loop`, whose reports always carry
+/// the cover. Only touched on `_queue`.
+static NSString *_knownArtworkDigest = nil;
 
 static void printOut(NSString *message) {
     fprintf(stdout, "%s\n", [message UTF8String]);
@@ -56,6 +61,20 @@ static NSString *serializeData(NSDictionary *data, NSString *notificationName) {
     }
     return [[NSString alloc] initWithData:serialized
                                  encoding:NSUTF8StringEncoding];
+}
+
+/// The SHA-256 of `data` in hexadecimal, or nil without data.
+static NSString *digestOfData(NSData *data) {
+    if (data == nil) {
+        return nil;
+    }
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(data.bytes, (CC_LONG)data.length, digest);
+    NSMutableString *hexadecimalDigest = [NSMutableString stringWithCapacity:CC_SHA256_DIGEST_LENGTH * 2];
+    for (NSUInteger byteIndex = 0; byteIndex < CC_SHA256_DIGEST_LENGTH; byteIndex++) {
+        [hexadecimalDigest appendFormat:@"%02x", digest[byteIndex]];
+    }
+    return hexadecimalDigest;
 }
 
 static NSMutableDictionary * convertNowPlayingInformation(NSDictionary *information) {
@@ -130,13 +149,17 @@ static NSMutableDictionary * convertNowPlayingInformation(NSDictionary *informat
         return nil;
     });
     setKey(kArtworkMimeType, kMRMediaRemoteNowPlayingInfoArtworkMIMEType);
+    NSData *artworkData = information[kMRMediaRemoteNowPlayingInfoArtworkData];
+    NSString *artworkDigest = digestOfData(artworkData);
+    setValue(kArtworkDigest, ^id {
+        return artworkDigest;
+    });
     setValue(kArtworkDataBase64, ^id {
-        NSData *artworkDataValue =
-        (NSData *)information[kMRMediaRemoteNowPlayingInfoArtworkData];
-        if (artworkDataValue != nil) {
-            return [artworkDataValue base64EncodedStringWithOptions:0];
+        // The host holds this cover already; the digest tells it which.
+        if (artworkDigest != nil && [artworkDigest isEqual:_knownArtworkDigest]) {
+            return nil;
         }
-        return nil;
+        return [artworkData base64EncodedStringWithOptions:0];
     });
 
     if (_debugDumpEnabled) {
@@ -166,7 +189,8 @@ static NSMutableDictionary * convertNowPlayingInformation(NSDictionary *informat
 }
 
 
-// Always sends the full data payload. No more diffing.
+// Always sends the full data payload, except for a cover the host named in its
+// update request. No more diffing.
 static void printData(NSDictionary *data, NSString *notificationName) {
     NSString *serialized = serializeData(data, notificationName);
     if (serialized != nil) {
@@ -652,7 +676,12 @@ void stop_command(void) {
 void update_player_state(void) {
     dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
     
+    // Set by the Perl script from the command's argument.
+    const char *knownArtworkDigestValue = getenv("MEDIAREMOTEADAPTER_known_artwork_digest");
+    NSString *knownArtworkDigest = knownArtworkDigestValue != NULL ? [NSString stringWithUTF8String:knownArtworkDigestValue] : nil;
+    
     dispatch_async(_queue, ^{
+        _knownArtworkDigest = knownArtworkDigest;
         fetchAndProcess(^{
             dispatch_semaphore_signal(semaphore);
         });

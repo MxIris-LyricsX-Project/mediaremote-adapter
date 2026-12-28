@@ -12,5 +12,6 @@ NSString *const kElapsedTimeMicros = @"elapsedTimeMicros";
 NSString *const kBundleIdentifier = @"bundleIdentifier";
 NSString *const kApplicationName = @"applicationName";
 NSString *const kArtworkDataBase64 = @"artworkDataBase64";
+NSString *const kArtworkDigest = @"artworkDigest";
 NSString *const kArtworkMimeType = @"artworkMimeType";
 NSString *const kTimestampEpochMicros = @"timestampEpochMicros";

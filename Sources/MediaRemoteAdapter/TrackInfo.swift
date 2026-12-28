@@ -20,7 +20,10 @@ public struct TrackInfo: Codable {
     /// Source app's PID. Hosts can resolve it via `NSRunningApplication` to
     /// get the bundle URL, executable architecture, Info.plist, etc.
     public let processIdentifier: Int?
-    public let artworkDataBase64: String?
+    public internal(set) var artworkDataBase64: String?
+    /// Names the cover. An answer to a poll that named this one comes without
+    /// `artworkDataBase64`, which `ReportedArtworkCache` then puts back in.
+    let artworkDigest: String?
     public let artworkMimeType: String?
     public let timestampEpochMicros: Double?
     public let uniqueIdentifier: Int?
@@ -50,6 +53,7 @@ public struct TrackInfo: Codable {
         case parentApplicationBundleIdentifier
         case processIdentifier
         case artworkDataBase64
+        case artworkDigest
         case artworkMimeType
         case timestampEpochMicros
         case uniqueIdentifier
@@ -67,6 +71,7 @@ public struct TrackInfo: Codable {
         self.parentApplicationBundleIdentifier = try container.decodeIfPresent(String.self, forKey: .parentApplicationBundleIdentifier)
         self.processIdentifier = try container.decodeIfPresent(Int.self, forKey: .processIdentifier)
         self.artworkDataBase64 = try container.decodeIfPresent(String.self, forKey: .artworkDataBase64)
+        self.artworkDigest = try container.decodeIfPresent(String.self, forKey: .artworkDigest)
         self.artworkMimeType = try container.decodeIfPresent(String.self, forKey: .artworkMimeType)
         self.timestampEpochMicros = try container.decodeIfPresent(Double.self, forKey: .timestampEpochMicros)
         self.uniqueIdentifier = try container.decodeIfPresent(Int.self, forKey: .uniqueIdentifier)

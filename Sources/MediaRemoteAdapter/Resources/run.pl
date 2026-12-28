@@ -108,6 +108,9 @@ sub dispatch_command {
     } elsif ($command_name eq 'stop') {
         stop_command();
     } elsif ($command_name eq 'update_player_state') {
+        # The digest of the cover the host already holds, if it holds one: the
+        # answer then leaves that cover out.
+        $ENV{'MEDIAREMOTEADAPTER_known_artwork_digest'} = $command_arguments[0] // '';
         update_player_state();
     } elsif ($command_name eq 'set_time') {
         my $elapsed_time = $command_arguments[0];
