@@ -235,6 +235,7 @@ struct AdapterEvent: CustomStringConvertible {
 
     var title: String? { payload["title"] as? String }
     var hasArtwork: Bool { (payload["artworkDataBase64"] as? String)?.isEmpty == false }
+    var artworkDigest: String? { payload["artworkDigest"] as? String }
     var bundleIdentifier: String? { payload["bundleIdentifier"] as? String }
 
     var isPlaying: Bool? {
@@ -312,8 +313,11 @@ final class AdapterProcess {
     }
 
     /// Asks a `serve` process for the current state, as the host's poll does.
-    func requestUpdate() throws {
-        try inputPipe.fileHandleForWriting.write(contentsOf: Data("update_player_state\n".utf8))
+    /// With `knownArtworkDigest`, the request names the cover the host already
+    /// holds.
+    func requestUpdate(knownArtworkDigest: String? = nil) throws {
+        let fields = ["update_player_state"] + (knownArtworkDigest.map { [$0] } ?? [])
+        try inputPipe.fileHandleForWriting.write(contentsOf: Data((fields.joined(separator: "\t") + "\n").utf8))
     }
 
     /// Asks the process to exit and kills it if it does not within two

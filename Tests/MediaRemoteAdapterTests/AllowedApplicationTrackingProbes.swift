@@ -92,6 +92,28 @@ struct AllowedApplicationTrackingProbes {
         }
     }
 
+    /// The host polls every second, and a cover is a hundred kilobytes of
+    /// base64. A poll that names the cover the host holds is answered without
+    /// it; one that names another cover, or none, gets the whole cover.
+    @Test func requestedUpdateLeavesOutTheCoverTheHostHolds() async throws {
+        try await withOtherApplicationHoldingNowPlaying { scenario in
+            let server = scenario.allowlistedServer
+            let fullReport = try await answer(from: server, knownArtworkDigest: nil) { $0.hasArtwork }
+            let artworkDigest = try #require(fullReport.artworkDigest, "The answer does not name its cover: \(fullReport.payload.keys.sorted())")
+
+            let shortReport = try await answer(from: server, knownArtworkDigest: artworkDigest) { _ in true }
+            #expect(!shortReport.hasArtwork, "The cover the host holds was sent again")
+            #expect(shortReport.artworkDigest == artworkDigest)
+            #expect(shortReport.title == "Allowed One")
+            #expect(shortReport.isPlaying == true)
+
+            let reportForAnotherCover = try await answer(from: server, knownArtworkDigest: "another cover") { _ in true }
+            #expect(reportForAnotherCover.hasArtwork, "The host holds another cover and did not get this one")
+            let reportForNoCover = try await answer(from: server, knownArtworkDigest: nil) { _ in true }
+            #expect(reportForNoCover.hasArtwork, "The host holds no cover and did not get this one")
+        }
+    }
+
     @Test func stoppingAllowedApplicationClearsIt() async throws {
         try await withOtherApplicationHoldingNowPlaying { scenario in
             let startIndex = scenario.allowlistedLoop.events.snapshot.count
@@ -212,6 +234,25 @@ struct AllowedApplicationTrackingProbes {
             $0.isTrackInformation && $0.title == "Allowed One" && $0.isPlaying == false
         }
         #expect(report != nil, "No track information saying the player paused; got \(unfilteredLoop.events.snapshot.dropFirst(startIndex))")
+    }
+
+    /// Polls `server` as the host does until an answer satisfies `predicate`:
+    /// the first read of a player can come back before its cover.
+    private func answer(
+        from server: AdapterProcess,
+        knownArtworkDigest: String?,
+        where predicate: (AdapterEvent) -> Bool
+    ) async throws -> AdapterEvent {
+        for _ in 0 ..< 10 {
+            let startIndex = server.events.snapshot.count
+            try server.requestUpdate(knownArtworkDigest: knownArtworkDigest)
+            let report = await server.events.waitForElement(after: startIndex, timeout: 2) { $0.isTrackInformation }
+            if let report, predicate(report) {
+                return report
+            }
+            try await Task.sleep(nanoseconds: 200_000_000)
+        }
+        throw ProbeError.timedOut("No matching answer to update_player_state; got \(server.events.snapshot)")
     }
 
     /// Starts both players and the adapter, has the allowed application play
