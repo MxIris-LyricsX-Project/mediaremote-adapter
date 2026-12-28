@@ -2,7 +2,7 @@
 
 All notable changes to MediaRemoteAdapter will be documented in this file.
 
-## [Unreleased]
+## [0.1.9] - 2026-12-28
 
 ### Changed
 
