@@ -86,6 +86,11 @@ final class CollectedLines<Element> {
         return elements
     }
 
+    /// Waits for the element at `startIndex`.
+    func waitForNextElement(after startIndex: Int, timeout: TimeInterval) async -> Element? {
+        await waitForElement(after: startIndex, timeout: timeout) { _ in true }
+    }
+
     /// Waits until an element after `startIndex` satisfies `predicate`.
     func waitForElement(
         after startIndex: Int = 0,

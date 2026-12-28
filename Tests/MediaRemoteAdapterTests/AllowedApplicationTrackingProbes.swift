@@ -99,18 +99,18 @@ struct AllowedApplicationTrackingProbes {
     @Test func requestedUpdateLeavesOutTheCoverTheHostHolds() async throws {
         try await withOtherApplicationHoldingNowPlaying { scenario in
             let server = scenario.allowlistedServer
-            let fullReport = try await answer(from: server, knownArtworkDigest: nil) { $0.hasArtwork }
+            let fullReport = try await answer(from: server, knownArtworkDigest: nil, waitingForCover: true)
             let artworkDigest = try #require(fullReport.artworkDigest, "The answer does not name its cover: \(fullReport.payload.keys.sorted())")
 
-            let shortReport = try await answer(from: server, knownArtworkDigest: artworkDigest) { _ in true }
+            let shortReport = try await answer(from: server, knownArtworkDigest: artworkDigest)
             #expect(!shortReport.hasArtwork, "The cover the host holds was sent again")
             #expect(shortReport.artworkDigest == artworkDigest)
             #expect(shortReport.title == "Allowed One")
             #expect(shortReport.isPlaying == true)
 
-            let reportForAnotherCover = try await answer(from: server, knownArtworkDigest: "another cover") { _ in true }
+            let reportForAnotherCover = try await answer(from: server, knownArtworkDigest: "another cover")
             #expect(reportForAnotherCover.hasArtwork, "The host holds another cover and did not get this one")
-            let reportForNoCover = try await answer(from: server, knownArtworkDigest: nil) { _ in true }
+            let reportForNoCover = try await answer(from: server, knownArtworkDigest: nil)
             #expect(reportForNoCover.hasArtwork, "The host holds no cover and did not get this one")
         }
     }
@@ -135,7 +135,7 @@ struct AllowedApplicationTrackingProbes {
             if let trackInfo { reports.append(trackInfo) }
         }
 
-        #expect(controller.updatePlayerStateArguments.isEmpty)
+        #expect(controller.updatePlayerStateArguments == [])
         var firstReportWithCover: TrackInfo?
         for _ in 0 ..< 10 where firstReportWithCover == nil {
             controller.updatePlayerState()
@@ -148,7 +148,7 @@ struct AllowedApplicationTrackingProbes {
         for _ in 0 ..< 3 {
             let startIndex = reports.snapshot.count
             controller.updatePlayerState()
-            let report = await reports.waitForElement(after: startIndex, timeout: Self.reportTimeout) { _ in true }
+            let report = await reports.waitForNextElement(after: startIndex, timeout: Self.reportTimeout)
             #expect(report?.title == "Allowed One")
             #expect(report?.artworkDataBase64 == artworkDataBase64)
         }
@@ -276,18 +276,22 @@ struct AllowedApplicationTrackingProbes {
         #expect(report != nil, "No track information saying the player paused; got \(unfilteredLoop.events.snapshot.dropFirst(startIndex))")
     }
 
-    /// Polls `server` as the host does until an answer satisfies `predicate`:
-    /// the first read of a player can come back before its cover.
+    /// The answer to a poll of `server`. With `waitingForCover` it polls again
+    /// until one comes with a cover: the first read of a player can come back
+    /// before its cover.
+    ///
+    /// Takes no closure: Swift 6.4 gives a closure in a probe the name of one
+    /// that `#expect` expands to, and then fails to compile the probe.
     private func answer(
         from server: AdapterProcess,
         knownArtworkDigest: String?,
-        where predicate: (AdapterEvent) -> Bool
+        waitingForCover: Bool = false
     ) async throws -> AdapterEvent {
         for _ in 0 ..< 10 {
             let startIndex = server.events.snapshot.count
             try server.requestUpdate(knownArtworkDigest: knownArtworkDigest)
             let report = await server.events.waitForElement(after: startIndex, timeout: 2) { $0.isTrackInformation }
-            if let report, predicate(report) {
+            if let report, report.hasArtwork || !waitingForCover {
                 return report
             }
             try await Task.sleep(nanoseconds: 200_000_000)
